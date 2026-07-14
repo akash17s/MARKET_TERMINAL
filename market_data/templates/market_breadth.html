@@ -1,0 +1,105 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Advance / Decline — Market{% endblock %}
+
+{% block nav %}
+  {% include 'main_top_navbar.html' with active_tab='market' %}
+{% endblock %}
+
+{% block css %}
+<style>
+  .ticker { display:flex; gap:1.5rem; overflow-x:auto; padding:.6rem .9rem; border:1px solid rgba(148,163,184,.2);
+            border-radius:.7rem; background:var(--card-bg,#fff); margin-bottom:1rem; white-space:nowrap; }
+  .ticker-item { display:flex; align-items:baseline; gap:.5rem; }
+  .ticker-item .nm { font-weight:600; font-size:.82rem; }
+  .ticker-item .val { font-weight:600; }
+  .price-up { color:#16a34a; } .price-down { color:#dc2626; }
+  .sector-card { border:1px solid rgba(148,163,184,.2); border-radius:.8rem; padding:.9rem 1rem; background:var(--card-bg,#fff); height:100%; }
+  .sector-head { display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid rgba(148,163,184,.18);
+                 padding-bottom:.4rem; margin-bottom:.5rem; }
+  .sector-head .nm { font-weight:700; font-size:.9rem; letter-spacing:.02em; }
+  .adrow { display:grid; grid-template-columns:96px 1fr 58px; align-items:center; gap:.4rem; font-size:.78rem; padding:.09rem 0; }
+  .adrow .sym { font-weight:600; color:var(--text,#334155); overflow:hidden; text-overflow:ellipsis; }
+  .adbar-wrap { display:flex; }
+  .adbar { height:13px; border-radius:3px; }
+  .adbar.pos { background:#16a34a; margin-right:auto; }
+  .adbar.neg { background:#dc2626; margin-left:auto; }
+  .adrow .pct { text-align:right; font-variant-numeric:tabular-nums; }
+</style>
+{% endblock %}
+
+{% block body %}
+<div class="page-header">
+  <div class="page-header-title"><i class="fa-solid fa-chart-simple"></i> Advance / Decline</div>
+  <div class="page-header-right d-flex align-items-center gap-3">
+    <div class="page-header-subtitle"><span class="updated-dot"></span> <span id="breadthUpdated">Loading…</span></div>
+    <a href="{% url 'market_dashboard' %}" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-chart-line me-1"></i>Signals</a>
+  </div>
+</div>
+
+{% if not is_configured %}
+<div class="alert alert-warning py-2">Angel One credentials not set —
+  <a href="{% url 'market_credentials' %}">configure them</a> to see live data.</div>
+{% endif %}
+
+<div id="ticker" class="ticker"><span class="text-muted small">Loading indices…</span></div>
+<div id="sectors" class="row g-3">
+  <div class="col-12 text-center text-muted py-5"><i class="fa-solid fa-spinner fa-spin me-2"></i>Loading sector breadth…</div>
+</div>
+{% endblock %}
+
+{% block js %}
+<script>
+const BREADTH_URL = "{% url 'market_api_breadth' %}";
+const REFRESH_MS = 30000;
+
+function fmt(v, d=2){ return (v==null)?"—":Number(v).toLocaleString('en-IN',{minimumFractionDigits:d,maximumFractionDigits:d}); }
+function esc(s){ return (s==null?'':String(s)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+function renderTicker(items){
+  const el = document.getElementById("ticker");
+  if(!items || !items.length){ el.innerHTML = '<span class="text-muted small">No index data.</span>'; return; }
+  el.innerHTML = items.map(t=>{
+    const up=(t.change_pct||0)>=0, cls=up?'price-up':'price-down', arr=up?'▲':'▼';
+    return `<span class="ticker-item"><span class="nm">${esc(t.name)}</span>
+      <span class="val">${fmt(t.ltp)}</span>
+      <span class="${cls}">${arr} ${fmt(t.change)} (${fmt(t.change_pct)}%)</span></span>`;
+  }).join("");
+}
+
+function renderSectors(sectors){
+  const el = document.getElementById("sectors");
+  if(!sectors || !sectors.length){ el.innerHTML = '<div class="col-12 text-center text-muted py-4">No sector data.</div>'; return; }
+  el.innerHTML = sectors.map(s=>{
+    const up=(s.avg_pct||0)>=0;
+    const head = `<div class="sector-head"><span class="nm">${esc(s.name)}</span>
+      <span class="${up?'price-up':'price-down'} small fw-600">${up?'▲':'▼'} ${fmt(s.avg_pct)}%</span></div>`;
+    const maxAbs = Math.max(0.01, ...s.stocks.map(x=>Math.abs(x.change_pct)));
+    const rows = s.stocks.map(x=>{
+      const pos = x.change_pct>=0, w = Math.max(2, Math.abs(x.change_pct)/maxAbs*100);
+      const bar = `<div class="adbar-wrap">${pos
+        ? `<div class="adbar pos" style="width:${w}%"></div>`
+        : `<div class="adbar neg" style="width:${w}%"></div>`}</div>`;
+      return `<div class="adrow"><span class="sym" title="${esc(x.symbol)}">${esc(x.symbol)}</span>
+        ${bar}<span class="pct ${pos?'price-up':'price-down'}">${fmt(x.change_pct)}%</span></div>`;
+    }).join("") || '<div class="text-muted small py-2">No constituents resolved.</div>';
+    return `<div class="col-md-6 col-xl-3"><div class="sector-card">${head}${rows}</div></div>`;
+  }).join("");
+}
+
+function loadBreadth(){
+  fetch(BREADTH_URL).then(r=>r.json()).then(d=>{
+    if(d.error){ document.getElementById("breadthUpdated").textContent = d.error; return; }
+    renderTicker(d.ticker);
+    renderSectors(d.sectors);
+    document.getElementById("breadthUpdated").textContent = "Updated " + (d.as_of || "");
+  }).catch(()=>{ document.getElementById("breadthUpdated").textContent = "Update failed — retrying…"; });
+}
+
+document.addEventListener("DOMContentLoaded", function(){
+  loadBreadth();
+  setInterval(loadBreadth, REFRESH_MS);
+});
+</script>
+{% endblock %}

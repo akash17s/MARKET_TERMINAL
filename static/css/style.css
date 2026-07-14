@@ -1,0 +1,57 @@
+/* Market Terminal — minimal layout styles the market templates rely on.
+   Bootstrap provides buttons/forms/tables/modals/alerts; this fills the gaps. */
+
+:root {
+  --card-bg: #ffffff;
+  --muted: #94a3b8;
+  --text: #334155;
+  --danger: #dc2626;
+  --navbar-bg: #0f172a;
+}
+
+body {
+  background: #f1f5f9;
+  color: var(--text);
+  font-family: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+}
+
+.mkt-navbar {
+  background: var(--navbar-bg);
+  padding: .55rem 0;
+}
+.mkt-navbar .navbar-brand,
+.mkt-navbar .nav-link { color: #e2e8f0 !important; }
+.mkt-navbar .nav-link:hover { color: #fff !important; }
+.mkt-navbar .nav-link.active {
+  color: #fff !important;
+  background: rgba(255,255,255,.12);
+  border-radius: .45rem;
+}
+
+.container-cstm { max-width: 1400px; margin: 0 auto; padding: 0 1rem 2rem; }
+
+.fade-in { animation: fadeIn .25s ease-in; }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+.page-header {
+  display: flex; justify-content: space-between; align-items: center;
+  flex-wrap: wrap; gap: .75rem; margin: 1rem 0 1.25rem;
+}
+.page-header-title { font-size: 1.35rem; font-weight: 700; display: flex; align-items: center; gap: .55rem; }
+.page-header-title i { color: #2563eb; }
+.page-header-right { color: var(--muted); }
+.page-header-subtitle { font-size: .82rem; color: var(--muted); }
+
+.fw-600 { font-weight: 600; }
+
+.updated-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: #16a34a;
+  display: inline-block; margin-right: .35rem; animation: pulse 1.6s infinite;
+}
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
+
+/* Shared price colours (templates also define these in-page; harmless). */
+.price-up { color: #16a34a; }
+.price-down { color: var(--danger); }
+
+footer { border-top: 1px solid rgba(148,163,184,.2); margin-top: 1rem; }

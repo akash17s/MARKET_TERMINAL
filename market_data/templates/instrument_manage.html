@@ -1,0 +1,192 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Instruments — Market · BIMS{% endblock %}
+
+{% block nav %}
+  {% include 'main_top_navbar.html' with active_tab='market' %}
+{% endblock %}
+
+{% block css %}
+<style>
+  .cat-badge { font-size:.68rem; font-weight:600; padding:.2rem .5rem; border-radius:.4rem; text-transform:uppercase; }
+  .cat-index  { background:rgba(37,99,235,.15);  color:#2563eb; }
+  .cat-stock  { background:rgba(22,163,74,.15);  color:#16a34a; }
+  .cat-future { background:rgba(217,119,6,.15);  color:#d97706; }
+  .cat-option { background:rgba(147,51,234,.15); color:#9333ea; }
+  .search-card { border:1px solid rgba(148,163,184,.2); border-radius:.9rem; padding:1.1rem; margin-bottom:1.25rem; }
+  #searchResults td { vertical-align:middle; }
+  .muted-small { color:var(--muted,#94a3b8); font-size:.8rem; }
+</style>
+{% endblock %}
+
+{% block body %}
+<div class="page-header">
+  <div class="page-header-title"><i class="fa-solid fa-list-check"></i> Instruments</div>
+  <div class="page-header-right d-flex align-items-center gap-2">
+    <a href="{% url 'market_dashboard' %}" class="btn btn-sm btn-outline-secondary">
+      <i class="fa-solid fa-chart-line me-1"></i>Dashboard
+    </a>
+    <button id="refreshMasterBtn" class="btn btn-sm btn-outline-primary">
+      <i class="fa-solid fa-cloud-arrow-down me-1"></i>Refresh master
+    </button>
+  </div>
+</div>
+
+{% if messages %}
+  {% for m in messages %}
+    <div class="alert alert-{{ m.tags }} py-2">{{ m }}</div>
+  {% endfor %}
+{% endif %}
+
+{% if not master_cached %}
+<div class="alert alert-info py-2">
+  The instrument master hasn't been downloaded yet — it fetches automatically on
+  your first search (about 15&nbsp;MB, once a day), or click <strong>Refresh master</strong>.
+</div>
+{% endif %}
+
+<!-- Search -->
+<div class="search-card">
+  <div class="fw-600 mb-2"><i class="fa-solid fa-magnifying-glass me-1"></i>Search &amp; add instruments</div>
+  <div class="row g-2 align-items-end">
+    <div class="col-md-5">
+      <label class="muted-small">Name or symbol</label>
+      <input id="q" class="form-control" placeholder="e.g. RELIANCE, NIFTY, BANKNIFTY 50000 CE" autocomplete="off">
+    </div>
+    <div class="col-md-3">
+      <label class="muted-small">Type</label>
+      <select id="category" class="form-select">
+        <option value="">All</option>
+        <option value="stock">Stock</option>
+        <option value="index">Index</option>
+        <option value="future">Future</option>
+        <option value="option">Option</option>
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="muted-small">Exchange</label>
+      <select id="exchange" class="form-select">
+        <option value="">Any</option>
+        <option value="NSE">NSE</option>
+        <option value="BSE">BSE</option>
+        <option value="NFO">NFO (F&amp;O)</option>
+        <option value="BFO">BFO</option>
+        <option value="MCX">MCX</option>
+        <option value="CDS">CDS</option>
+      </select>
+    </div>
+    <div class="col-md-2">
+      <button id="searchBtn" class="btn btn-primary w-100"><i class="fa-solid fa-search me-1"></i>Search</button>
+    </div>
+  </div>
+  <div class="muted-small mt-2">Tip: for options search the underlying and strike, e.g. <code>NIFTY 24000</code>. Futures show as <code>…FUT</code>.</div>
+
+  <div id="searchMsg" class="muted-small mt-3"></div>
+  <div class="table-responsive" style="max-height:380px; overflow-y:auto;">
+    <table class="table table-sm table-hover align-middle mb-0" id="searchResults" style="display:none">
+      <thead style="position:sticky; top:0; background:var(--card-bg,#fff); z-index:1;"><tr><th>Name</th><th>Symbol</th><th>Type</th><th>Exchange</th><th>Expiry</th><th>Strike</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Current watchlist -->
+<h6 class="fw-600 mb-2">Your watchlist ({{ watchlist|length }})</h6>
+<div class="table-responsive">
+  <table class="table table-sm table-hover align-middle">
+    <thead><tr><th>Name</th><th>Symbol</th><th>Type</th><th>Exchange</th><th>Expiry</th><th>Strike</th><th></th></tr></thead>
+    <tbody>
+      {% for w in watchlist %}
+      <tr>
+        <td>{{ w.name }}</td>
+        <td>{{ w.symbol }}</td>
+        <td><span class="cat-badge cat-{{ w.category }}">{{ w.get_category_display }}</span></td>
+        <td>{{ w.exchange }}</td>
+        <td>{{ w.expiry|default:"—" }}</td>
+        <td>{{ w.strike|default:"—" }}</td>
+        <td class="text-end">
+          <form method="post" action="{% url 'market_instrument_remove' w.id %}" onsubmit="return confirm('Remove {{ w.name }}?')">
+            {% csrf_token %}
+            <button class="btn btn-sm btn-outline-danger"><i class="fa-solid fa-trash"></i></button>
+          </form>
+        </td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="7" class="text-center muted-small py-3">No custom instruments yet. The dashboard shows the built-in indices and large-cap stocks; add more above.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block js %}
+<script>
+const CSRF = "{{ csrf_token }}";
+const SEARCH_URL = "{% url 'market_api_instrument_search' %}";
+const ADD_URL = "{% url 'market_instrument_add' %}";
+const REFRESH_URL = "{% url 'market_refresh_master' %}";
+
+function esc(s){ return (s==null?'':String(s)).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+function addForm(r){
+  const f = (k,v)=>`<input type="hidden" name="${k}" value="${esc(v)}">`;
+  return `<form method="post" action="${ADD_URL}" style="display:inline">
+    <input type="hidden" name="csrfmiddlewaretoken" value="${CSRF}">
+    ${f('token',r.token)}${f('exchange',r.exchange)}${f('symbol',r.symbol)}${f('name',r.name)}
+    ${f('instrument_type',r.instrument_type)}${f('category',r.category)}${f('expiry',r.expiry)}
+    ${f('strike',r.strike==null?'':r.strike)}${f('lot_size',r.lot_size)}
+    <button class="btn btn-sm btn-success"><i class="fa-solid fa-plus"></i> Add</button>
+  </form>`;
+}
+
+function doSearch(){
+  const q = document.getElementById('q').value.trim();
+  const cat = document.getElementById('category').value;
+  const exch = document.getElementById('exchange').value;
+  const table = document.getElementById('searchResults');
+  const tbody = table.querySelector('tbody');
+  const msg = document.getElementById('searchMsg');
+  if (q.length < 2){ msg.textContent = 'Type at least 2 characters.'; table.style.display='none'; return; }
+  msg.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i>Searching…';
+  table.style.display='none';
+
+  const url = `${SEARCH_URL}?q=${encodeURIComponent(q)}&category=${cat}&exchange=${exch}`;
+  fetch(url).then(r=>r.json()).then(d=>{
+    if (d.error){ msg.innerHTML = `<span class="text-danger">${esc(d.error)}</span>`; return; }
+    const rows = d.results || [];
+    if (!rows.length){ msg.textContent = 'No matches.'; return; }
+    tbody.innerHTML = rows.map(r=>`
+      <tr>
+        <td>${esc(r.name)}</td>
+        <td>${esc(r.symbol)}</td>
+        <td><span class="cat-badge cat-${esc(r.category)}">${esc(r.category)}</span></td>
+        <td>${esc(r.exchange)}</td>
+        <td>${esc(r.expiry)||'—'}</td>
+        <td>${r.strike==null?'—':esc(r.strike)}</td>
+        <td class="text-end">${addForm(r)}</td>
+      </tr>`).join('');
+    msg.innerHTML = rows.length >= 25
+      ? `Showing first ${rows.length} — refine your search (add a strike, or set <strong>Type</strong>/<strong>Exchange</strong>) to narrow the list.`
+      : `${rows.length} result(s).`;
+    table.style.display='';
+  }).catch(()=>{ msg.innerHTML = '<span class="text-danger">Search failed.</span>'; });
+}
+
+document.addEventListener('DOMContentLoaded', function(){
+  document.getElementById('searchBtn').addEventListener('click', doSearch);
+  document.getElementById('q').addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); doSearch(); }});
+  document.getElementById('refreshMasterBtn').addEventListener('click', function(){
+    const b = this; const orig = b.innerHTML;
+    b.disabled = true; b.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i>Downloading…';
+    fetch(REFRESH_URL, {method:'POST', headers:{'X-CSRFToken':CSRF}})
+      .then(r=>r.json()).then(d=>{
+        if (window.Toastify) Toastify({text:d.message, duration:4000, gravity:'top', position:'right',
+          style:{background: d.ok?'#16a34a':'#dc2626'}}).showToast();
+        else alert(d.message);
+      }).catch(()=>alert('Refresh failed.'))
+      .finally(()=>{ b.disabled=false; b.innerHTML=orig; });
+  });
+});
+</script>
+{% endblock %}

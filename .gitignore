@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.env
+db.sqlite3
+staticfiles/
+# Angel instrument master cache (downloaded at runtime)
+market_data/scrip_cache/

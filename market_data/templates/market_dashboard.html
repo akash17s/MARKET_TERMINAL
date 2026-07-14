@@ -1,0 +1,483 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Market Signals — BIMS{% endblock %}
+
+{% block nav %}
+  {% include 'main_top_navbar.html' with active_tab='market' %}
+{% endblock %}
+
+{% block css %}
+<style>
+  .sig-badge { font-weight:600; padding:.35rem .7rem; border-radius:.5rem; font-size:.8rem; letter-spacing:.03em; }
+  .sig-BUY    { background:rgba(22,163,74,.15);  color:#16a34a; }
+  .sig-SELL   { background:rgba(220,38,38,.15);  color:#dc2626; }
+  .sig-NEUTRAL{ background:rgba(100,116,139,.15); color:#64748b; }
+  .price-up   { color:#16a34a; }
+  .price-down { color:#dc2626; }
+  .level-box  { display:flex; flex-direction:column; gap:.15rem; }
+  .level-box small { color:var(--muted,#94a3b8); text-transform:uppercase; font-size:.62rem; letter-spacing:.04em; }
+  .level-box span { font-weight:600; }
+  .reason-list { margin:0; padding-left:1.1rem; font-size:.78rem; color:var(--muted,#64748b); }
+  .market-card { border:1px solid rgba(148,163,184,.18); border-radius:.9rem; padding:1rem 1.15rem; margin-bottom:1rem; background:var(--card-bg,#fff); }
+  .market-card .instrument-name { font-size:1.05rem; font-weight:700; }
+  .market-card .ltp { font-size:1.6rem; font-weight:700; }
+  .disclaimer { font-size:.75rem; color:var(--muted,#94a3b8); border-left:3px solid #f59e0b; padding:.5rem .8rem; background:rgba(245,158,11,.06); border-radius:.4rem; }
+  .updated-dot { width:8px; height:8px; border-radius:50%; background:#16a34a; display:inline-block; margin-right:.35rem; animation:pulse 1.6s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:.3;} }
+</style>
+{% endblock %}
+
+{% block body %}
+<div class="page-header">
+  <div class="page-header-title">
+    <i class="fa-solid fa-chart-line"></i>
+    Market Signals
+  </div>
+  <div class="page-header-right d-flex align-items-center gap-3">
+    <div class="page-header-subtitle">
+      <span class="updated-dot"></span>
+      <span id="lastUpdated">Live NSE / BSE · {{ candle_interval }} candles</span>
+    </div>
+    <a href="{% url 'market_instruments' %}" class="btn btn-sm btn-outline-secondary" title="Manage instruments">
+      <i class="fa-solid fa-list-check"></i>
+    </a>
+    <a href="{% url 'market_credentials' %}" class="btn btn-sm btn-outline-secondary" title="Angel One credentials">
+      <i class="fa-solid fa-gear"></i>
+    </a>
+  </div>
+</div>
+
+{% if not is_configured %}
+<div class="alert alert-warning d-flex align-items-center justify-content-between flex-wrap gap-2">
+  <span>
+    <strong>Angel One credentials not set.</strong>
+    Configure your API key, client code, MPIN and TOTP secret to see live data.
+  </span>
+  <a href="{% url 'market_credentials' %}" class="btn btn-sm btn-warning">
+    <i class="fa-solid fa-key me-1"></i>Configure now
+  </a>
+</div>
+{% endif %}
+
+<div class="disclaimer mb-3">
+  <i class="fa-solid fa-triangle-exclamation me-1"></i>
+  <strong>For your own analysis only — not investment advice.</strong>
+  Signals are rules-based technical analysis and are frequently wrong, especially
+  in sideways markets. Indices themselves aren't directly tradable. Always verify
+  before acting and manage your own risk.
+</div>
+
+<div id="marketCards">
+  <!-- Cards injected by JS -->
+  <div class="text-center text-muted py-5" id="loadingRow">
+    <i class="fa-solid fa-spinner fa-spin me-2"></i>Loading live market data…
+  </div>
+</div>
+
+<!-- Live chart modal -->
+<div class="modal fade" id="chartModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="fa-solid fa-chart-area me-2"></i><span id="chartTitle">Chart</span></h5>
+        <span id="chartQuote" class="ms-3 small"></span>
+        <button type="button" class="btn-close ms-auto" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="d-flex align-items-center gap-2 mb-2 flex-wrap">
+          <div class="btn-group btn-group-sm" role="group" id="tfGroup">
+            <button type="button" data-tf="ONE_MINUTE" class="btn btn-outline-secondary">1m</button>
+            <button type="button" data-tf="FIVE_MINUTE" class="btn btn-outline-secondary">5m</button>
+            <button type="button" data-tf="FIFTEEN_MINUTE" class="btn btn-outline-secondary active">15m</button>
+            <button type="button" data-tf="ONE_HOUR" class="btn btn-outline-secondary">1H</button>
+            <button type="button" data-tf="ONE_DAY" class="btn btn-outline-secondary">1D</button>
+          </div>
+          <div class="btn-group btn-group-sm ms-auto" role="group" id="typeGroup">
+            <button type="button" data-type="line" class="btn btn-outline-secondary active"><i class="fa-solid fa-chart-line me-1"></i>Line</button>
+            <button type="button" data-type="candle" class="btn btn-outline-secondary"><i class="fa-solid fa-chart-column me-1"></i>Candles</button>
+          </div>
+        </div>
+        <div id="chartMsg" class="text-center text-muted py-3" style="display:none"></div>
+        <div style="position:relative; height:58vh;"><canvas id="priceChart"></canvas></div>
+        <div class="d-flex flex-wrap gap-3 mt-2 small text-muted">
+          <span id="priceLegend"><span style="color:#2563eb">━</span> Price</span>
+          <span><span style="color:#16a34a">┅</span> Buy</span>
+          <span><span style="color:#0891b2">┅</span> Target</span>
+          <span><span style="color:#dc2626">┅</span> Stop</span>
+          <span><span style="color:#9333ea">┅</span> VWAP</span>
+          <span class="ms-auto">auto-refreshing</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- AI Analysis modal -->
+<div class="modal fade" id="aiModal" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="fa-solid fa-robot me-2"></i><span id="aiTitle">AI Analysis</span></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" id="aiBody">
+        <div class="text-center py-4"><i class="fa-solid fa-spinner fa-spin me-2"></i>Claude is analysing the live data…</div>
+      </div>
+      <div class="modal-footer">
+        <small class="text-muted me-auto"><i class="fa-solid fa-circle-info me-1"></i>Claude reasons only over the data shown — decision-support, not advice.</small>
+        <button class="btn btn-sm btn-outline-primary" id="aiRefreshBtn"><i class="fa-solid fa-arrows-rotate me-1"></i>Re-run</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Backtest modal -->
+<div class="modal fade" id="backtestModal" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="fa-solid fa-flask me-2"></i><span id="btTitle">Backtest</span></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" id="btBody">
+        <div class="text-center py-4"><i class="fa-solid fa-spinner fa-spin me-2"></i>Running backtest…</div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block js %}
+<script src="{% static 'js/chart.umd.min.js' %}"></script>
+<script>
+const QUOTES_URL   = "{% url 'market_api_quotes' %}";
+const BACKTEST_URL = "/market/api/backtest/";  // + key + "/"
+const AI_URL       = "/market/api/ai/";        // + key + "/"
+const CANDLES_URL  = "/market/api/candles/";   // + key + "/"
+const AI_ENABLED   = {{ ai_enabled|yesno:"true,false" }};
+const REFRESH_MS   = 5000;
+const CHART_REFRESH_MS = 15000;
+let aiCurrent = null;  // {key, name} of the instrument in the AI modal
+let priceChart = null, chartTimer = null, chartKey = null;
+let chartInterval = "FIFTEEN_MINUTE", chartType = "line";
+
+function fmt(v, d=2) {
+  if (v === null || v === undefined) return "—";
+  return Number(v).toLocaleString('en-IN', {minimumFractionDigits:d, maximumFractionDigits:d});
+}
+
+function levelBox(label, value, cls="") {
+  return `<div class="level-box"><small>${label}</small><span class="${cls}">${fmt(value)}</span></div>`;
+}
+
+function renderCard(item) {
+  if (item.error) {
+    return `<div class="market-card">
+      <div class="d-flex justify-content-between align-items-center">
+        <div class="instrument-name">${item.name}</div>
+        <span class="text-danger small"><i class="fa-solid fa-circle-exclamation me-1"></i>${item.error}</span>
+      </div></div>`;
+  }
+  const q = item.quote, s = item.signal;
+  const up = (q.change || 0) >= 0;
+  const chgCls = up ? "price-up" : "price-down";
+  const arrow = up ? "▲" : "▼";
+
+  // Levels differ by signal direction; show the four the user asked for.
+  const levels = `
+    <div class="d-flex flex-wrap gap-4 mt-2">
+      ${levelBox("Buy Price", s.buy_price, "price-up")}
+      ${levelBox("Sell Price", s.sell_price, "price-down")}
+      ${levelBox("Exit / Target", s.exit_price)}
+      ${levelBox("Stop Loss", s.stop_loss, "price-down")}
+      ${s.risk_reward ? `<div class="level-box"><small>Risk:Reward</small><span>1 : ${s.risk_reward}</span></div>` : ""}
+    </div>`;
+
+  const reasons = (s.reasons || []).map(r => `<li>${r}</li>`).join("");
+
+  return `<div class="market-card">
+    <div class="row align-items-center">
+      <div class="col-md-3">
+        <div class="instrument-name">${item.name} <span class="text-muted small">${item.exchange}</span></div>
+        <div class="ltp ${chgCls}">${fmt(q.ltp)}</div>
+        <div class="${chgCls} small">${arrow} ${fmt(q.change)} (${fmt(q.change_pct)}%)</div>
+      </div>
+      <div class="col-md-6">
+        <div class="d-flex align-items-center gap-2">
+          <span class="sig-badge sig-${s.signal}">${s.signal}</span>
+          <span class="text-muted small">Confidence: ${s.confidence} · Score: ${s.score}</span>
+        </div>
+        ${levels}
+      </div>
+      <div class="col-md-3 text-md-end mt-2 mt-md-0">
+        ${AI_ENABLED ? `<button class="btn btn-sm btn-primary mb-1" onclick="runAi('${item.key}','${item.name}')">
+          <i class="fa-solid fa-robot me-1"></i>AI Analysis
+        </button><br>` : ``}
+        <button class="btn btn-sm btn-outline-secondary mb-1" onclick="openChart('${item.key}','${item.name}')">
+          <i class="fa-solid fa-chart-area me-1"></i>Chart
+        </button>
+        <button class="btn btn-sm btn-outline-secondary mb-1" onclick="runBacktest('${item.key}','${item.name}')">
+          <i class="fa-solid fa-flask me-1"></i>Backtest
+        </button>
+      </div>
+    </div>
+    <hr class="my-2">
+    <ul class="reason-list">${reasons}</ul>
+  </div>`;
+}
+
+function loadQuotes() {
+  fetch(QUOTES_URL, {headers:{'X-Requested-With':'XMLHttpRequest'}})
+    .then(r => r.json())
+    .then(data => {
+      const cards = (data.instruments || []).map(renderCard).join("");
+      document.getElementById("marketCards").innerHTML = cards ||
+        '<div class="text-center text-muted py-4">No instruments.</div>';
+      const now = new Date().toLocaleTimeString('en-IN');
+      document.getElementById("lastUpdated").textContent = "Last updated " + now;
+    })
+    .catch(() => {
+      document.getElementById("lastUpdated").textContent = "Update failed — retrying…";
+    });
+}
+
+const SIG_CLASS = {STRONG_BUY:'sig-BUY', BUY:'sig-BUY', HOLD:'sig-NEUTRAL', SELL:'sig-SELL', STRONG_SELL:'sig-SELL'};
+
+function hline(value, len) { return value == null ? [] : new Array(len).fill(value); }
+
+// Inline candlestick renderer — draws OHLC candles directly on the canvas, so
+// we need no external financial plugin or date adapter (all CDN-blocked here).
+// Reads chart.$candles ([{o,h,l,c}, …]) and aligns to dataset-0's x-pixels.
+const candlePlugin = {
+  id: "candles",
+  afterDatasetsDraw(chart) {
+    const c = chart.$candles;
+    if (!c || !c.length) return;
+    const meta = chart.getDatasetMeta(0);
+    if (!meta || !meta.data || !meta.data.length) return;
+    const y = chart.scales.y, ctx = chart.ctx;
+    const first = meta.data[0].x, last = meta.data[meta.data.length - 1].x;
+    const step = c.length > 1 ? Math.abs((last - first) / (c.length - 1)) : 16;
+    const bw = Math.max(2, Math.min(16, step * 0.7));
+    ctx.save();
+    ctx.lineWidth = 1;
+    for (let i = 0; i < c.length && i < meta.data.length; i++) {
+      const d = c[i], px = meta.data[i].x, col = d.c >= d.o ? "#16a34a" : "#dc2626";
+      ctx.strokeStyle = col; ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(px, y.getPixelForValue(d.h));
+      ctx.lineTo(px, y.getPixelForValue(d.l));
+      ctx.stroke();
+      const yo = y.getPixelForValue(d.o), yc = y.getPixelForValue(d.c);
+      ctx.fillRect(px - bw / 2, Math.min(yo, yc), bw, Math.max(1, Math.abs(yc - yo)));
+    }
+    ctx.restore();
+  }
+};
+
+function syncChartToolbar() {
+  document.querySelectorAll("#tfGroup [data-tf]").forEach(b =>
+    b.classList.toggle("active", b.dataset.tf === chartInterval));
+  document.querySelectorAll("#typeGroup [data-type]").forEach(b =>
+    b.classList.toggle("active", b.dataset.type === chartType));
+  const lg = document.getElementById("priceLegend");
+  if (lg) lg.style.display = chartType === "candle" ? "none" : "";
+}
+
+function openChart(key, name) {
+  chartKey = key;
+  document.getElementById("chartTitle").textContent = name;
+  document.getElementById("chartQuote").textContent = "";
+  document.getElementById("chartMsg").style.display = "none";
+  syncChartToolbar();
+  new bootstrap.Modal(document.getElementById("chartModal")).show();
+  loadChart();
+  clearInterval(chartTimer);
+  chartTimer = setInterval(loadChart, CHART_REFRESH_MS);
+}
+
+function loadChart() {
+  if (!chartKey) return;
+  const msg = document.getElementById("chartMsg");
+  if (typeof Chart === "undefined") {
+    msg.style.display = "";
+    msg.textContent = "Charting library failed to load — the Chart.js CDN is blocked or you're offline.";
+    return;
+  }
+  fetch(CANDLES_URL + chartKey + "/?interval=" + chartInterval)
+    .then(async r => {
+      if (!r.ok) {
+        let detail = "";
+        try { detail = (await r.json()).error || ""; } catch (e) { detail = "server returned HTTP " + r.status + " (restart the server so the new chart endpoint loads)"; }
+        throw new Error(detail);
+      }
+      return r.json();
+    })
+    .then(d => {
+      if (d.error) { msg.style.display = ""; msg.textContent = d.error; return; }
+      msg.style.display = "none";
+      const n = (d.times || []).length;
+      const labels = (d.times || []).map(t => String(t).replace("T", " ").slice(0, 16));
+      const lv = d.levels || {};
+      const dash = c => ({borderColor:c, borderWidth:1, borderDash:[6,4], pointRadius:0, fill:false, tension:0});
+      const isCandle = chartType === "candle";
+
+      const up = (d.change_pct || 0) >= 0;
+      document.getElementById("chartQuote").innerHTML =
+        `<span class="${up?'price-up':'price-down'}">${fmt(d.ltp)} (${fmt(d.change_pct)}%)</span>
+         <span class="sig-badge ${SIG_CLASS[d.signal]||'sig-NEUTRAL'} ms-2">${(d.signal||'').replace('_',' ')}</span>`;
+
+      // y-range spans candle highs/lows (or closes in line mode) plus the levels.
+      const levelVals = [lv.buy, lv.target, lv.stop, lv.vwap].filter(v => v != null);
+      const lows = isCandle ? d.low : d.close, highs = isCandle ? d.high : d.close;
+      const lo = Math.min(...lows, ...levelVals), hi = Math.max(...highs, ...levelVals);
+      const pad = (hi - lo) * 0.05 || (hi * 0.002) || 1;
+
+      const datasets = [
+        {label:"Price", data:d.close,
+         borderColor: isCandle ? "rgba(0,0,0,0)" : "#2563eb",
+         backgroundColor:"rgba(37,99,235,.08)", borderWidth:2, pointRadius:0,
+         fill: !isCandle, tension:.15},
+        {label:"Buy", data:hline(lv.buy, n), ...dash("#16a34a")},
+        {label:"Target", data:hline(lv.target, n), ...dash("#0891b2")},
+        {label:"Stop", data:hline(lv.stop, n), ...dash("#dc2626")},
+        {label:"VWAP", data:hline(lv.vwap, n), ...dash("#9333ea")},
+      ];
+      const candles = isCandle ? d.close.map((c, i) => ({o:d.open[i], h:d.high[i], l:d.low[i], c})) : null;
+
+      if (priceChart) {
+        priceChart.data.labels = labels;
+        priceChart.data.datasets = datasets;
+        priceChart.options.scales.y.min = lo - pad;
+        priceChart.options.scales.y.max = hi + pad;
+        priceChart.$candles = candles;
+        priceChart.update("none");
+      } else {
+        priceChart = new Chart(document.getElementById("priceChart"), {
+          type: "line",
+          data: {labels, datasets},
+          plugins: [candlePlugin],
+          options: {
+            responsive: true, maintainAspectRatio: false, animation: false,
+            interaction: {intersect:false, mode:"index"},
+            plugins: {legend:{display:false}, tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${fmt(c.parsed.y)}`}}},
+            scales: {
+              x: {ticks:{maxTicksLimit:8, maxRotation:0, autoSkip:true}, grid:{display:false}},
+              y: {position:"right", min:lo-pad, max:hi+pad, ticks:{callback:v=>fmt(v,0)}}
+            }
+          }
+        });
+        priceChart.$candles = candles;
+        priceChart.update("none");
+      }
+    })
+    .catch(err => {
+      msg.style.display = ""; msg.textContent = "Chart request failed: " + (err.message || err);
+    });
+}
+
+function runAi(key, name, force) {
+  aiCurrent = {key, name};
+  document.getElementById("aiTitle").textContent = "AI Analysis · " + name;
+  document.getElementById("aiBody").innerHTML =
+    '<div class="text-center py-4"><i class="fa-solid fa-spinner fa-spin me-2"></i>Claude is analysing the live data…<br><small class="text-muted">This can take several seconds.</small></div>';
+  new bootstrap.Modal(document.getElementById("aiModal")).show();
+
+  fetch(AI_URL + key + "/" + (force ? "?force=1" : ""))
+    .then(r => r.json())
+    .then(d => {
+      if (d.error) { document.getElementById("aiBody").innerHTML =
+        `<div class="alert alert-warning">${d.error}</div>`; return; }
+      const p = d.plan;
+      const risks = (p.key_risks || []).map(r => `<li>${r}</li>`).join("");
+      document.getElementById("aiBody").innerHTML = `
+        <div class="d-flex align-items-center gap-2 mb-3">
+          <span class="sig-badge ${SIG_CLASS[p.signal] || 'sig-NEUTRAL'}">${p.signal.replace('_',' ')}</span>
+          <span class="text-muted small">Confidence: ${p.confidence} · Horizon: ${p.time_horizon}</span>
+        </div>
+        <div class="d-flex flex-wrap gap-4 mb-3">
+          ${levelBox("Buy Price", p.buy_price, "price-up")}
+          ${levelBox("Sell Price", p.sell_price, "price-down")}
+          ${levelBox("Target", p.target_price)}
+          ${levelBox("Stop Loss", p.stop_loss, "price-down")}
+        </div>
+        <p><strong>Rationale.</strong> ${p.rationale}</p>
+        <p class="mb-1"><strong>Key risks</strong></p>
+        <ul class="reason-list">${risks}</ul>
+        <div class="text-muted small mt-3">Model: ${d.model}</div>`;
+    })
+    .catch(() => { document.getElementById("aiBody").innerHTML =
+      '<div class="alert alert-danger">AI request failed.</div>'; });
+}
+
+function runBacktest(key, name) {
+  document.getElementById("btTitle").textContent = "Backtest · " + name;
+  document.getElementById("btBody").innerHTML =
+    '<div class="text-center py-4"><i class="fa-solid fa-spinner fa-spin me-2"></i>Running backtest…</div>';
+  new bootstrap.Modal(document.getElementById("backtestModal")).show();
+
+  fetch(BACKTEST_URL + key + "/")
+    .then(r => r.json())
+    .then(d => {
+      if (d.error) { document.getElementById("btBody").innerHTML =
+        `<div class="alert alert-danger">${d.error}</div>`; return; }
+      if (!d.total_trades) { document.getElementById("btBody").innerHTML =
+        `<div class="alert alert-info">${d.note || 'No trades triggered.'}</div>`; return; }
+
+      const rows = (d.trades || []).slice(-40).reverse().map(t => `
+        <tr>
+          <td><span class="sig-badge sig-${t.direction}">${t.direction}</span></td>
+          <td>${fmt(t.entry_price)}</td>
+          <td>${fmt(t.exit_price)}</td>
+          <td>${fmt(t.stop_loss)}</td>
+          <td>${fmt(t.target)}</td>
+          <td>${t.result}</td>
+          <td class="${t.pnl_points>=0?'price-up':'price-down'}">${fmt(t.pnl_points)}</td>
+          <td>${t.bars_held}</td>
+        </tr>`).join("");
+
+      document.getElementById("btBody").innerHTML = `
+        <div class="row text-center mb-3">
+          <div class="col"><div class="ltp">${d.total_trades}</div><small class="text-muted">Trades</small></div>
+          <div class="col"><div class="ltp price-up">${d.win_rate}%</div><small class="text-muted">Win rate</small></div>
+          <div class="col"><div class="ltp ${d.total_points>=0?'price-up':'price-down'}">${fmt(d.total_points)}</div><small class="text-muted">Net points</small></div>
+          <div class="col"><div class="ltp">${fmt(d.avg_points)}</div><small class="text-muted">Avg/trade</small></div>
+        </div>
+        <div class="alert alert-secondary small">
+          Idealised simulation (next-bar entry, no slippage/brokerage; stop assumed hit
+          before target when a bar spans both). A study of the signal, not live P&L.
+        </div>
+        <div class="table-responsive">
+          <table class="table table-sm table-hover">
+            <thead><tr><th>Dir</th><th>Entry</th><th>Exit</th><th>Stop</th><th>Target</th><th>Result</th><th>Points</th><th>Bars</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>`;
+    })
+    .catch(() => { document.getElementById("btBody").innerHTML =
+      '<div class="alert alert-danger">Backtest request failed.</div>'; });
+}
+
+document.addEventListener("DOMContentLoaded", function() {
+  loadQuotes();
+  setInterval(loadQuotes, REFRESH_MS);
+  const btn = document.getElementById("aiRefreshBtn");
+  if (btn) btn.addEventListener("click", function() {
+    if (aiCurrent) runAi(aiCurrent.key, aiCurrent.name, true);  // force fresh call
+  });
+  // Chart timeframe + line/candle toggles.
+  document.querySelectorAll("#tfGroup [data-tf]").forEach(b => b.addEventListener("click", function() {
+    chartInterval = this.dataset.tf; syncChartToolbar(); loadChart();
+  }));
+  document.querySelectorAll("#typeGroup [data-type]").forEach(b => b.addEventListener("click", function() {
+    chartType = this.dataset.type; syncChartToolbar(); loadChart();
+  }));
+  // Stop the chart's auto-refresh when its modal is closed.
+  const chartModal = document.getElementById("chartModal");
+  if (chartModal) chartModal.addEventListener("hidden.bs.modal", function() {
+    clearInterval(chartTimer); chartKey = null;
+  });
+});
+</script>
+{% endblock %}
